@@ -13,7 +13,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-13        # macos-10.15 удалён с GitHub Actions
+    runs-on: macos-latest        # macos-10.15 удалён с GitHub Actions
     steps:
       - uses: actions/checkout@v4
 
