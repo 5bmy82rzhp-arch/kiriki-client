@@ -3,71 +3,45 @@ name: ios
 on:
   workflow_dispatch:
 
-env:
-  IRRLICHT_TAG: 1.9.0mt4
-  MINETEST_GAME_REPO: https://github.com/minetest/minetest_game.git
-  MINETEST_GAME_BRANCH: master
-  MINETEST_GAME_NAME: minetest_game
-  IOS_DEPLOYMENT_TARGET: "12.0"
-
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Install deps
+      - name: Find Xcode project
         run: |
-          brew update
-          brew install cmake gettext pkg-config
+          PROJ=$(find Apple -maxdepth 3 -name '*.xcodeproj' | head -n1)
+          echo "Project: $PROJ"
+          echo "PROJ=$PROJ" >> $GITHUB_ENV
+          xcodebuild -list -project "$PROJ"
 
-      - name: Fetch game and Irrlicht
+      - name: Build (unsigned)
         run: |
-          git clone --depth 1 -b $MINETEST_GAME_BRANCH $MINETEST_GAME_REPO games/$MINETEST_GAME_NAME
-          rm -rf games/$MINETEST_GAME_NAME/.git
-          git clone --depth 1 https://github.com/minetest/irrlicht -b $IRRLICHT_TAG lib/irrlichtmt
+          SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['project']['schemes'][0])")
+          echo "Scheme: $SCHEME"
+          xcodebuild -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee build.log | tail -n 100
 
-      - name: Build iOS deps (vcpkg)
+      - name: Package unsigned IPA
         run: |
-          git clone --depth 1 https://github.com/microsoft/vcpkg.git $HOME/vcpkg
-          $HOME/vcpkg/bootstrap-vcpkg.sh -disableMetrics
-          mkdir -p $HOME/triplets
-          cat > $HOME/triplets/arm64-ios-release.cmake <<'EOF'
-          set(VCPKG_TARGET_ARCHITECTURE arm64)
-          set(VCPKG_CMAKE_SYSTEM_NAME iOS)
-          set(VCPKG_CRT_LINKAGE dynamic)
-          set(VCPKG_LIBRARY_LINKAGE static)
-          set(VCPKG_BUILD_TYPE release)
-          EOF
-          $HOME/vcpkg/vcpkg install --triplet arm64-ios-release \
-            --overlay-triplets=$HOME/triplets \
-            zlib libpng libjpeg-turbo freetype jsoncpp libogg libvorbis sqlite3 \
-            || { find $HOME/vcpkg/buildtrees -name '*.log' -path '*-err.log' -exec sh -c 'echo "== $1"; tail -n 60 "$1"' _ {} \; ; exit 1; }
-
-      - name: Build
-        run: |
-          mkdir cmakebuild && cd cmakebuild
-          cmake .. -G Xcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_SYSROOT=iphoneos \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_DEPLOYMENT_TARGET \
-            -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
-            -DVCPKG_TARGET_TRIPLET=arm64-ios-release \
-            -DVCPKG_OVERLAY_TRIPLETS=$HOME/triplets \
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
-            -DCMAKE_INSTALL_PREFIX=../build/ios/ \
-            -DRUN_IN_PLACE=FALSE \
-            -DBUILD_CLIENT=TRUE -DBUILD_SERVER=FALSE \
-            -DENABLE_GLES=TRUE -DUSE_SDL2=TRUE \
-            -DENABLE_LUAJIT=FALSE \
-            -DENABLE_CURL=FALSE -DENABLE_SOUND=FALSE \
-            -DENABLE_LEVELDB=FALSE -DENABLE_REDIS=FALSE \
-            -DENABLE_FREETYPE=TRUE -DENABLE_GETTEXT=FALSE
-          cmake --build . --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
-          cmake --install . --config Release
+          APP=$(find build/Build/Products -name '*.app' -maxdepth 3 | head -n1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry multicraft-ios.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: minetest-ios
-          path: ./build/ios/
+          name: multicraft-ios
+          path: |
+            multicraft-ios.ipa
+            build.log
