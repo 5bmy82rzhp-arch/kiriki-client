@@ -29,7 +29,7 @@ jobs:
               for old, new, is_re in edits:
                   if is_re:
                       assert re.search(old, s), "not found (re): " + old
-                      s = re.sub(old, new, s, count=1)
+                      s = re.sub(old, new, s)
                   else:
                       assert old in s, "not found: " + old
                       s = s.replace(old, new, 1)
@@ -57,12 +57,14 @@ jobs:
 
           patch("src/CMakeLists.txt", [
               (r"find_package\(OpenGLES2[^)]*\)", IOS_GLES.replace("\\", "\\\\"), True),
+              (r"find_library\((CARBON_LIB|COCOA_LIB|IOKIT_LIB)([^)]*)\)",
+               r"if(NOT IOS)\n\t\tfind_library(\1\2)\n\tendif()", True),
           ])
           EOF
-          echo "==== src/CMakeLists.txt 115-150 ===="
-          sed -n '115,150p' src/CMakeLists.txt
-          echo "==== OpenGLES/EGL/SDL uses ===="
-          grep -nE "OPENGLES|EGL|GLES|SDL2|APPLE|IOS" src/CMakeLists.txt | head -n 80
+          echo "==== src/CMakeLists.txt 370-420 ===="
+          sed -n '370,420p' src/CMakeLists.txt
+          echo "==== Apple-related ===="
+          grep -nE "APPLE|IOS|BUNDLE|CARBON|COCOA|IOKIT|plist|MACOSX" src/CMakeLists.txt | head -n 60
 
       - name: Build iOS deps (vcpkg)
         shell: bash
@@ -89,6 +91,7 @@ jobs:
           VCP=$HOME/vcpkg/installed/arm64-ios-release
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           GLES_FW=$SDK/System/Library/Frameworks/OpenGLES.framework
+          IOS_FW="-framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework OpenGLES -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework CoreMotion -framework CoreHaptics -framework GameController -framework CoreVideo -framework CoreMedia -framework Metal -framework ImageIO -framework MobileCoreServices -framework Security"
           cmake -S . -B cmakebuild -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \
@@ -99,6 +102,7 @@ jobs:
             -DVCPKG_OVERLAY_TRIPLETS=$HOME/triplets \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_EXE_LINKER_FLAGS="$IOS_FW" \
             -DRUN_IN_PLACE=FALSE \
             -DBUILD_CLIENT=TRUE -DBUILD_SERVER=FALSE \
             -DUSE_SDL2=ON \
