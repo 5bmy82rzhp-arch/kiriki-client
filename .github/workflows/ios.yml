@@ -11,20 +11,31 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Find Xcode project
+      - name: Find iOS scheme
         shell: bash
         run: |
-          PROJ=$(find Apple -maxdepth 3 -name '*.xcodeproj' | head -n1)
-          echo "Project: $PROJ"
-          echo "PROJ=$PROJ" >> $GITHUB_ENV
-          xcodebuild -list -project "$PROJ"
+          find . -name '*.xcodeproj' -not -path './build/*' -o -name '*.xcworkspace' -not -path '*/xcodeproj/*' | head -n 30
+          FOUND=""
+          while IFS= read -r P; do
+            echo "=== $P"
+            xcodebuild -list -project "$P" || true
+            SCHEMES=$(xcodebuild -list -project "$P" -json 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print('\n'.join(d.get('project',{}).get('schemes',[])))" || true)
+            while IFS= read -r S; do
+              [ -z "$S" ] && continue
+              if xcodebuild -project "$P" -scheme "$S" -showdestinations 2>/dev/null | grep -q "platform:iOS"; then
+                FOUND="$P|$S"; break 2
+              fi
+            done <<< "$SCHEMES"
+          done < <(find . -name '*.xcodeproj' -not -path './build/*')
+          echo "Selected: $FOUND"
+          test -n "$FOUND"
+          echo "PROJ=${FOUND%%|*}" >> $GITHUB_ENV
+          echo "SCHEME=${FOUND##*|}" >> $GITHUB_ENV
 
       - name: Build (unsigned)
         shell: bash
         run: |
           set -o pipefail
-          SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['project']['schemes'][0])")
-          echo "Scheme: $SCHEME"
           xcodebuild -project "$PROJ" \
             -scheme "$SCHEME" \
             -configuration Release \
