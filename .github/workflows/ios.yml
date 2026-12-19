@@ -61,10 +61,6 @@ jobs:
                r"if(NOT IOS)\n\t\tfind_library(\1\2)\n\tendif()", True),
           ])
           EOF
-          echo "==== src/CMakeLists.txt 370-420 ===="
-          sed -n '370,420p' src/CMakeLists.txt
-          echo "==== Apple-related ===="
-          grep -nE "APPLE|IOS|BUNDLE|CARBON|COCOA|IOKIT|plist|MACOSX" src/CMakeLists.txt | head -n 60
 
       - name: Build iOS deps (vcpkg)
         shell: bash
@@ -81,8 +77,11 @@ jobs:
           EOF
           $HOME/vcpkg/vcpkg install --triplet arm64-ios-release \
             --overlay-triplets=$HOME/triplets \
-            zlib libpng libjpeg-turbo freetype jsoncpp zstd sqlite3 \
-            libogg libvorbis openal-soft sdl2
+            zlib libpng libjpeg-turbo freetype harfbuzz bzip2 brotli \
+            jsoncpp zstd sqlite3 libogg libvorbis openal-soft sdl2
+          echo "---- installed libs ----"
+          ls $HOME/vcpkg/installed/arm64-ios-release/lib
+          ls $HOME/vcpkg/installed/arm64-ios-release/include | head -n 50
 
       - name: Configure
         shell: bash
@@ -99,7 +98,6 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_DEPLOYMENT_TARGET \
             -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
             -DVCPKG_TARGET_TRIPLET=arm64-ios-release \
-            -DVCPKG_OVERLAY_TRIPLETS=$HOME/triplets \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_EXE_LINKER_FLAGS="$IOS_FW" \
@@ -114,10 +112,17 @@ jobs:
             -DOPENAL_LIBRARY=$VCP/lib/libopenal.a \
             -DOPENAL_INCLUDE_DIR=$VCP/include/AL \
             -DOGG_LIBRARY=$VCP/lib/libogg.a \
+            -DHARFBUZZ_LIBRARY=$VCP/lib/libharfbuzz.a \
+            -DHARFBUZZ_INCLUDE_DIR=$VCP/include/harfbuzz \
             -DENABLE_LUAJIT=FALSE \
             -DENABLE_CURL=FALSE -DENABLE_LEVELDB=FALSE -DENABLE_REDIS=FALSE \
             -DENABLE_GETTEXT=FALSE -DENABLE_FREETYPE=TRUE \
             2>&1 | tee configure.log
+          if grep -q "Generate step failed\|NOTFOUND" configure.log; then
+            echo "---- configure problems ----"
+            grep -nE "NOTFOUND|CMake Error" configure.log
+            exit 1
+          fi
 
       - name: Build
         shell: bash
