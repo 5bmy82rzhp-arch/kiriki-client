@@ -1,60 +1,81 @@
-name: ios
+name: multicraft-ios
 
 on:
   workflow_dispatch:
+
+env:
+  IOS_DEPLOYMENT_TARGET: "12.0"
 
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
-      - name: Find iOS scheme
+      - name: Install tools
+        run: brew install cmake ninja pkg-config
+
+      - name: Fetch IrrlichtMt
+        run: git clone --depth 1 https://github.com/minetest/irrlicht.git lib/irrlichtmt
+
+      - name: Build iOS deps (vcpkg)
         shell: bash
         run: |
-          find . -name '*.xcodeproj' -not -path './build/*' -o -name '*.xcworkspace' -not -path '*/xcodeproj/*' | head -n 30
-          FOUND=""
-          while IFS= read -r P; do
-            echo "=== $P"
-            xcodebuild -list -project "$P" || true
-            SCHEMES=$(xcodebuild -list -project "$P" -json 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print('\n'.join(d.get('project',{}).get('schemes',[])))" || true)
-            while IFS= read -r S; do
-              [ -z "$S" ] && continue
-              if xcodebuild -project "$P" -scheme "$S" -showdestinations 2>/dev/null | grep -q "platform:iOS"; then
-                FOUND="$P|$S"; break 2
-              fi
-            done <<< "$SCHEMES"
-          done < <(find . -name '*.xcodeproj' -not -path './build/*')
-          echo "Selected: $FOUND"
-          test -n "$FOUND"
-          echo "PROJ=${FOUND%%|*}" >> $GITHUB_ENV
-          echo "SCHEME=${FOUND##*|}" >> $GITHUB_ENV
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git $HOME/vcpkg
+          $HOME/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          mkdir -p $HOME/triplets
+          cat > $HOME/triplets/arm64-ios-release.cmake <<'EOF'
+          set(VCPKG_TARGET_ARCHITECTURE arm64)
+          set(VCPKG_CMAKE_SYSTEM_NAME iOS)
+          set(VCPKG_CRT_LINKAGE dynamic)
+          set(VCPKG_LIBRARY_LINKAGE static)
+          set(VCPKG_BUILD_TYPE release)
+          EOF
+          $HOME/vcpkg/vcpkg install --triplet arm64-ios-release \
+            --overlay-triplets=$HOME/triplets \
+            zlib libpng libjpeg-turbo freetype jsoncpp zstd sqlite3 \
+            libogg libvorbis openal-soft sdl2
 
-      - name: Build (unsigned)
+      - name: Configure
         shell: bash
         run: |
           set -o pipefail
-          xcodebuild -project "$PROJ" \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            > build.log 2>&1 || true
-          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log || true
-          if ! grep -q "BUILD SUCCEEDED" build.log; then
-            echo "---- last 80 lines ----"
-            tail -n 80 build.log
-            exit 1
-          fi
+          VCP=$HOME/vcpkg/installed/arm64-ios-release
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          GLES_FW=$SDK/System/Library/Frameworks/OpenGLES.framework
+          cmake -S . -B cmakebuild -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_DEPLOYMENT_TARGET \
+            -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
+            -DVCPKG_TARGET_TRIPLET=arm64-ios-release \
+            -DVCPKG_OVERLAY_TRIPLETS=$HOME/triplets \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DRUN_IN_PLACE=FALSE \
+            -DBUILD_CLIENT=TRUE -DBUILD_SERVER=FALSE \
+            -DENABLE_GLES=TRUE \
+            -DOPENGLES2_LIBRARY=$GLES_FW \
+            -DOPENGLES2_INCLUDE_DIR=$GLES_FW/Headers \
+            -DENABLE_SOUND=TRUE \
+            -DOPENAL_LIBRARY=$VCP/lib/libopenal.a \
+            -DOPENAL_INCLUDE_DIR=$VCP/include/AL \
+            -DOGG_LIBRARY=$VCP/lib/libogg.a \
+            -DENABLE_LUAJIT=FALSE \
+            -DENABLE_CURL=FALSE -DENABLE_LEVELDB=FALSE -DENABLE_REDIS=FALSE \
+            -DENABLE_GETTEXT=FALSE -DENABLE_FREETYPE=TRUE \
+            2>&1 | tee configure.log
+
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build cmakebuild --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
 
       - name: Package unsigned IPA
         shell: bash
         run: |
-          APP=$(find build/Build/Products -maxdepth 3 -name '*.app' | head -n1)
+          APP=$(find cmakebuild -name '*.app' -path '*Release-iphoneos*' | head -n1)
           echo "App: $APP"
           test -n "$APP"
           mkdir -p Payload
@@ -67,5 +88,6 @@ jobs:
           name: multicraft-ios
           path: |
             multicraft-ios.ipa
+            configure.log
             build.log
           if-no-files-found: ignore
