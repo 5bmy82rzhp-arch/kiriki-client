@@ -18,15 +18,37 @@ jobs:
       - name: Fetch IrrlichtMt
         run: git clone --depth 1 https://github.com/minetest/irrlicht.git lib/irrlichtmt
 
-      - name: Inspect IrrlichtMt CMake
+      - name: Patch IrrlichtMt for iOS
         shell: bash
         run: |
-          F=lib/irrlichtmt/src/CMakeLists.txt
-          echo "==== lines 240-340 ===="
-          sed -n '240,340p' $F
-          echo "==== grep ===="
-          grep -nE "APPLE|IOS|Cocoa|SDL|DEVICE|OSX|GLES|OPENGL" $F | head -n 120
-          ls lib/irrlichtmt/src lib/irrlichtmt/include | head -n 80
+          python3 - <<'EOF'
+          p = "lib/irrlichtmt/src/CMakeLists.txt"
+          s = open(p).read()
+
+          def rep(old, new):
+              global s
+              assert old in s, "not found: " + old
+              s = s.replace(old, new, 1)
+
+          rep("if(APPLE)\n\tset(ENABLE_GLES2 FALSE)",
+              "if(APPLE AND NOT IOS)\n\tset(ENABLE_GLES2 FALSE)")
+
+          rep("find_package(OpenGLES2 REQUIRED)",
+              "if(IOS)\n"
+              "\t\tfind_library(OPENGLES2_LIBRARY OpenGLES REQUIRED)\n"
+              "\t\tset(OPENGLES2_LIBRARIES ${OPENGLES2_LIBRARY})\n"
+              "\t\tset(OPENGLES2_INCLUDE_DIR \"${OPENGLES2_LIBRARY}/Headers\")\n"
+              "\t\tmessage(STATUS \"iOS OpenGLES: ${OPENGLES2_LIBRARY}\")\n"
+              "\telse()\n"
+              "\t\tfind_package(OpenGLES2 REQUIRED)\n"
+              "\tendif()")
+
+          rep("elseif(APPLE)\n\tfind_library(COCOA_LIB Cocoa REQUIRED)",
+              "elseif(APPLE AND NOT IOS)\n\tfind_library(COCOA_LIB Cocoa REQUIRED)")
+
+          open(p, "w").write(s)
+          EOF
+          git -C lib/irrlichtmt diff --stat || true
 
       - name: Build iOS deps (vcpkg)
         shell: bash
@@ -65,9 +87,9 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DRUN_IN_PLACE=FALSE \
             -DBUILD_CLIENT=TRUE -DBUILD_SERVER=FALSE \
-            -DENABLE_OPENGL=OFF -DENABLE_OPENGL3=OFF \
-            -DENABLE_GLES2=ON -DENABLE_GLES=TRUE \
             -DUSE_SDL2=ON \
+            -DENABLE_OPENGL=OFF -DENABLE_OPENGL3=OFF \
+            -DENABLE_GLES1=OFF -DENABLE_GLES2=ON -DENABLE_GLES=TRUE \
             -DOPENGLES2_LIBRARY=$GLES_FW \
             -DOPENGLES2_INCLUDE_DIR=$GLES_FW/Headers \
             -DENABLE_SOUND=TRUE \
