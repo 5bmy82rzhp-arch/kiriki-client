@@ -12,6 +12,7 @@ jobs:
           submodules: recursive
 
       - name: Find Xcode project
+        shell: bash
         run: |
           PROJ=$(find Apple -maxdepth 3 -name '*.xcodeproj' | head -n1)
           echo "Project: $PROJ"
@@ -19,7 +20,9 @@ jobs:
           xcodebuild -list -project "$PROJ"
 
       - name: Build (unsigned)
+        shell: bash
         run: |
+          set -o pipefail
           SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['project']['schemes'][0])")
           echo "Scheme: $SCHEME"
           xcodebuild -project "$PROJ" \
@@ -29,19 +32,29 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            | tee build.log | tail -n 100
+            > build.log 2>&1 || true
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log || true
+          if ! grep -q "BUILD SUCCEEDED" build.log; then
+            echo "---- last 80 lines ----"
+            tail -n 80 build.log
+            exit 1
+          fi
 
       - name: Package unsigned IPA
+        shell: bash
         run: |
-          APP=$(find build/Build/Products -name '*.app' -maxdepth 3 | head -n1)
+          APP=$(find build/Build/Products -maxdepth 3 -name '*.app' | head -n1)
           echo "App: $APP"
+          test -n "$APP"
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry multicraft-ios.ipa Payload
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: multicraft-ios
           path: |
             multicraft-ios.ipa
             build.log
+          if-no-files-found: ignore
