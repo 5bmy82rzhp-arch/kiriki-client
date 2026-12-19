@@ -1,0 +1,66 @@
+name: ios
+
+# Irrlicht собирается через Xcode на macOS, поэтому запуск только вручную
+on:
+  workflow_dispatch:
+
+env:
+  IRRLICHT_TAG: 1.9.0mt4
+  MINETEST_GAME_REPO: https://github.com/minetest/minetest_game.git
+  MINETEST_GAME_BRANCH: master
+  MINETEST_GAME_NAME: minetest_game
+  IOS_DEPLOYMENT_TARGET: "12.0"
+
+jobs:
+  build:
+    runs-on: macos-13        # macos-10.15 удалён с GitHub Actions
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install deps
+        run: |
+          brew update
+          brew install cmake gettext
+
+      - name: Fetch game and Irrlicht
+        run: |
+          git clone --depth 1 -b $MINETEST_GAME_BRANCH $MINETEST_GAME_REPO games/$MINETEST_GAME_NAME
+          rm -rf games/$MINETEST_GAME_NAME/.git
+          git clone --depth 1 https://github.com/minetest/irrlicht -b $IRRLICHT_TAG lib/irrlichtmt
+
+      # Зависимости под iOS нельзя взять из brew (они для macOS), их надо собрать под arm64-iphoneos.
+      # Пример через vcpkg (triplet arm64-ios):
+      - name: Build iOS deps (vcpkg)
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git $HOME/vcpkg
+          $HOME/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          $HOME/vcpkg/vcpkg install --triplet arm64-ios \
+            zlib libpng libjpeg-turbo freetype jsoncpp libogg libvorbis sqlite3 luajit
+
+      - name: Build
+        run: |
+          mkdir cmakebuild && cd cmakebuild
+          cmake .. -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=$IOS_DEPLOYMENT_TARGET \
+            -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
+            -DVCPKG_TARGET_TRIPLET=arm64-ios \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_INSTALL_PREFIX=../build/ios/ \
+            -DRUN_IN_PLACE=FALSE \
+            -DBUILD_CLIENT=TRUE -DBUILD_SERVER=FALSE \
+            -DENABLE_GLES=TRUE -DUSE_SDL2=TRUE \
+            -DENABLE_CURL=FALSE -DENABLE_SOUND=FALSE \
+            -DENABLE_LEVELDB=FALSE -DENABLE_REDIS=FALSE \
+            -DENABLE_FREETYPE=TRUE -DENABLE_GETTEXT=FALSE
+          cmake --build . --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+          cmake --install . --config Release
+
+      # Юнит-тесты на iOS-устройстве на раннере запустить нельзя, поэтому шаг Test удалён.
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minetest-ios
+          path: ./build/ios/
