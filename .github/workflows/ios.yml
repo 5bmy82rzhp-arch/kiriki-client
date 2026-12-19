@@ -52,9 +52,12 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=arm64-ios-release \
             -DVCPKG_OVERLAY_TRIPLETS=$HOME/triplets \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DRUN_IN_PLACE=FALSE \
             -DBUILD_CLIENT=TRUE -DBUILD_SERVER=FALSE \
-            -DENABLE_GLES=TRUE \
+            -DENABLE_OPENGL=OFF -DENABLE_OPENGL3=OFF \
+            -DENABLE_GLES2=ON -DENABLE_GLES=TRUE \
+            -DUSE_SDL2=ON \
             -DOPENGLES2_LIBRARY=$GLES_FW \
             -DOPENGLES2_INCLUDE_DIR=$GLES_FW/Headers \
             -DENABLE_SOUND=TRUE \
