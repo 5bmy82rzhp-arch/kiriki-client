@@ -18,37 +18,51 @@ jobs:
       - name: Fetch IrrlichtMt
         run: git clone --depth 1 https://github.com/minetest/irrlicht.git lib/irrlichtmt
 
-      - name: Patch IrrlichtMt for iOS
+      - name: Patch IrrlichtMt and engine for iOS
         shell: bash
         run: |
           python3 - <<'EOF'
-          p = "lib/irrlichtmt/src/CMakeLists.txt"
-          s = open(p).read()
+          import re
 
-          def rep(old, new):
-              global s
-              assert old in s, "not found: " + old
-              s = s.replace(old, new, 1)
+          def patch(path, edits):
+              s = open(path).read()
+              for old, new, is_re in edits:
+                  if is_re:
+                      assert re.search(old, s), "not found (re): " + old
+                      s = re.sub(old, new, s, count=1)
+                  else:
+                      assert old in s, "not found: " + old
+                      s = s.replace(old, new, 1)
+              open(path, "w").write(s)
 
-          rep("if(APPLE)\n\tset(ENABLE_GLES2 FALSE)",
-              "if(APPLE AND NOT IOS)\n\tset(ENABLE_GLES2 FALSE)")
-
-          rep("find_package(OpenGLES2 REQUIRED)",
+          IOS_GLES = (
               "if(IOS)\n"
               "\t\tfind_library(OPENGLES2_LIBRARY OpenGLES REQUIRED)\n"
               "\t\tset(OPENGLES2_LIBRARIES ${OPENGLES2_LIBRARY})\n"
               "\t\tset(OPENGLES2_INCLUDE_DIR \"${OPENGLES2_LIBRARY}/Headers\")\n"
-              "\t\tmessage(STATUS \"iOS OpenGLES: ${OPENGLES2_LIBRARY}\")\n"
+              "\t\tset(OPENGLES2_INCLUDE_DIRS ${OPENGLES2_INCLUDE_DIR})\n"
+              "\t\tset(OPENGLES2_FOUND TRUE)\n"
               "\telse()\n"
               "\t\tfind_package(OpenGLES2 REQUIRED)\n"
-              "\tendif()")
+              "\tendif()"
+          )
 
-          rep("elseif(APPLE)\n\tfind_library(COCOA_LIB Cocoa REQUIRED)",
-              "elseif(APPLE AND NOT IOS)\n\tfind_library(COCOA_LIB Cocoa REQUIRED)")
+          patch("lib/irrlichtmt/src/CMakeLists.txt", [
+              ("if(APPLE)\n\tset(ENABLE_GLES2 FALSE)",
+               "if(APPLE AND NOT IOS)\n\tset(ENABLE_GLES2 FALSE)", False),
+              ("find_package(OpenGLES2 REQUIRED)", IOS_GLES, False),
+              ("elseif(APPLE)\n\tfind_library(COCOA_LIB Cocoa REQUIRED)",
+               "elseif(APPLE AND NOT IOS)\n\tfind_library(COCOA_LIB Cocoa REQUIRED)", False),
+          ])
 
-          open(p, "w").write(s)
+          patch("src/CMakeLists.txt", [
+              (r"find_package\(OpenGLES2[^)]*\)", IOS_GLES.replace("\\", "\\\\"), True),
+          ])
           EOF
-          git -C lib/irrlichtmt diff --stat || true
+          echo "==== src/CMakeLists.txt 115-150 ===="
+          sed -n '115,150p' src/CMakeLists.txt
+          echo "==== OpenGLES/EGL/SDL uses ===="
+          grep -nE "OPENGLES|EGL|GLES|SDL2|APPLE|IOS" src/CMakeLists.txt | head -n 80
 
       - name: Build iOS deps (vcpkg)
         shell: bash
